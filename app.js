@@ -330,7 +330,7 @@ document.addEventListener('change', async e => {
    One secret gist in your own GitHub account holds the progress file. Each device has its own token, which can only
    touch gists, stays on that device and goes to api.github.com only. Records are merged, so no device can undo another's. */
 const SYNC = { KEY: 'tapeout.sync', FILE: 'tapeout-progress.json', API: 'https://api.github.com/gists' };
-const TOKEN_PAGE = 'https://github.com/settings/personal-access-tokens/new?name=Tapeout%20sync&description=Saves%20Tapeout%20progress&expires_in=366&gists=write';
+const TOKEN_PAGE = 'https://github.com/settings/personal-access-tokens/new?name=Tapeout%20sync&description=Saves%20Tapeout%20progress&expires_in=365&gists=write';
 let link = read(SYNC.KEY, null), last = 0, trouble = '';
 async function api(path, method = 'GET', body) {
   const stop = new AbortController(), t = setTimeout(() => stop.abort(), 20000);
