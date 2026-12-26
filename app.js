@@ -300,8 +300,9 @@ function home() { $('run').hidden = true; $('run').innerHTML = ''; document.body
 const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 async function connect() {
   if (!installed()) note('To install Tapeout, open this page in Safari, tap Share, then Add to Home Screen. Do that before your first lesson, because the installed app keeps its own progress.');
-  try { await navigator.storage?.persist?.(); } catch { }
   try { await navigator.serviceWorker?.register('sw.js'); } catch { }
+  // Not awaited first: some browsers leave this request pending.
+  try { await navigator.storage?.persist?.(); } catch { }
 }
 // A backup file is outside data: keep only known ids, real dates and numbers.
 function clean(x) {
