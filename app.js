@@ -330,7 +330,8 @@ document.addEventListener('change', async e => {
    One secret gist in your own GitHub account holds the progress file. Each device has its own token, which can only
    touch gists, stays on that device and goes to api.github.com only. Records are merged, so no device can undo another's. */
 const SYNC = { KEY: 'tapeout.sync', FILE: 'tapeout-progress.json', API: 'https://api.github.com/gists' };
-const TOKEN_PAGE = 'https://github.com/settings/personal-access-tokens/new?name=Tapeout%20sync&description=Saves%20Tapeout%20progress&expires_in=365&gists=write';
+// GitHub wants a different name for each token, and allows at most a year.
+const tokenPage = () => 'https://github.com/settings/personal-access-tokens/new?' + new URLSearchParams({ name: `Tapeout ${/iPhone|iPad|Android/.exec(navigator.userAgent)?.[0] || 'laptop'} ${day()}`, description: 'Saves Tapeout progress', expires_in: 365, gists: 'write' }).toString().replace(/\+/g, '%20');
 let link = read(SYNC.KEY, null), last = 0, trouble = '';
 async function api(path, method = 'GET', body) {
   const stop = new AbortController(), t = setTimeout(() => stop.abort(), 20000);
@@ -383,7 +384,7 @@ const syncHtml = () => `<section class="sec"><h2>Sync your devices</h2>${link
 Object.assign(LEARN, { sync: {
   setup() {
     sheet(`<h2>Set up sync</h2><p>Do this once on each device, with the same GitHub account.</p>
-<p><b>1.</b> Open GitHub. The form is already filled in.</p><a class="btn" style="text-decoration:none" href="${TOKEN_PAGE}" target="_blank" rel="noopener noreferrer">Open GitHub</a>
+<p><b>1.</b> Open GitHub. The form is already filled in.</p><a class="btn" style="text-decoration:none" href="${esc(tokenPage())}" target="_blank" rel="noopener noreferrer">Open GitHub</a>
 <p><b>2.</b> Check that the only permission is <b>Gists: Read and write</b>. Tap <b>Generate token</b> and copy it.</p>
 <p><b>3.</b> Come back here and paste it. Don't send it to anyone.</p>
 <input id="tok" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="GitHub token" placeholder="github_pat_…" style="width:100%;font-size:16px;padding:14px;border-radius:12px;border:1.5px solid var(--line,#888);background:transparent;color:inherit">
