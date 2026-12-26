@@ -38,14 +38,6 @@ const canon = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Ar
 let doc = null, ready = false, busy = false, dirty = false, remote = '', timer = 0;
 const note = s => { $('sync').textContent = s; };
 function save() { write(LEARN.KEY, S); dirty = true; clearTimeout(timer); timer = setTimeout(push, 500); }
-async function push() {
-  if (!doc || !ready || busy || !dirty) return;
-  busy = true; dirty = false;
-  const now = canon(S);
-  try { if (now !== remote) { await doc.set(JSON.parse(now)); remote = now; } note(''); }
-  catch { dirty = true; note('Not synced yet. Your progress is safe on this device and will sync later.'); clearTimeout(timer); timer = setTimeout(push, 20000); }
-  busy = false; if (dirty && doc && !timer) push();
-}
 /* ---------- streak: worked out from the days, so it is the same on every device ---------- */
 function streak() {
   const days = Object.keys(S.D).filter(k => S.D[k].k).sort(), out = { n: 0, best: 0, ice: 1, frozen: {}, today: false };
@@ -130,7 +122,7 @@ function prog() {
   <p>${left ? `At one lesson a day you finish on <b>${parse(end).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}</b>. At two a day, <b>${parse(plus(now, Math.ceil(left / 2) - 1)).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}</b>.` : 'You have finished every lesson.'}</p></section>
   <section class="sec"><h2>By unit</h2>${units.map(u => { const ls = inUnit(u.id), k = ls.filter(l => S.L[l.id]).length, ks = ls.flatMap(l => l.s.map(q => S.K[q.id]).filter(Boolean)), R = ks.reduce((a, k) => a + (k.r || 0), 0), T = R + ks.reduce((a, k) => a + (k.w || 0), 0); return `<div class="ub"><span>${esc(u.t)}</span><span class="mut sm">${T ? Math.round(R / T * 100) + '% right' : ''}</span><div class="bar"><i style="width:${k / ls.length * 100}%"></i></div></div>`; }).join('')}</section>
   <section class="sec"><h2>Last 18 weeks</h2><div class="cal" role="img" aria-label="Days you studied">${Array.from({ length: 126 }, (_, i) => { const c = plus(start, i), x = S.D[c]?.x || 0; return `<i title="${c}: ${x} XP" style="${c > now ? 'visibility:hidden' : s.frozen[c] ? 'background:var(--ice)' : x ? `background:var(--gold);opacity:${Math.min(1, .4 + x / 80)}` : ''}"></i>`; }).join('')}</div></section>
-  ${backupHtml()}
+  ${syncHtml()}${backupHtml()}
   <section class="sec"><button class="btn alt" style="max-width:260px" data-act="mute">Sounds: ${S.O.mute ? 'off' : 'on'}</button></section></div>`;
 }
 
@@ -299,7 +291,8 @@ function home() { $('run').hidden = true; $('run').innerHTML = ''; document.body
 /* ---------- standalone app: install hint, offline, backup ---------- */
 const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 async function connect() {
-  if (!installed()) note('To install Tapeout, open this page in Safari, tap Share, then Add to Home Screen. Do that before your first lesson, because the installed app keeps its own progress.');
+  if (!installed()) note('To install Tapeout, open this page in Safari, tap Share, then Add to Home Screen. Do that before your first lesson, because the installed app keeps its own progress until you turn on sync.');
+  push(true);
   try { await navigator.serviceWorker?.register('sw.js'); } catch { }
   // Not awaited first: some browsers leave this request pending.
   try { await navigator.storage?.persist?.(); } catch { }
@@ -315,7 +308,7 @@ function clean(x) {
   each('C', (id, v) => units.some(u => u.id === id) && date(v.d), v => ({ d: v.d, s: num(v.s, 100) }));
   return o;
 }
-const backupHtml = () => `<section class="sec"><h2>Backup</h2><p class="mut" style="margin-bottom:12px">Your progress is stored only in this app. Save a backup now and then, for example to iCloud Drive.${S.O.saved ? ` Last backup: ${parse(S.O.saved).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}.` : ''}</p><div class="acts" style="margin-top:0"><button class="btn" data-act="backup">Save a backup</button><button class="btn alt" data-act="restore">Restore a backup</button></div><input type="file" id="bk" accept=".json,application/json" hidden></section>`;
+const backupHtml = () => `<section class="sec"><h2>Backup</h2><p class="mut" style="margin-bottom:12px">A backup is a copy you keep yourself. Save one now and then, for example to iCloud Drive.${S.O.saved ? ` Last backup: ${parse(S.O.saved).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}.` : ''}</p><div class="acts" style="margin-top:0"><button class="btn" data-act="backup">Save a backup</button><button class="btn alt" data-act="restore">Restore a backup</button></div><input type="file" id="bk" accept=".json,application/json" hidden></section>`;
 async function backup() {
   const f = new File([JSON.stringify({ app: 'tapeout', v: 1, data: S })], `tapeout-backup-${day()}.json`, { type: 'application/json' });
   try {
@@ -333,13 +326,98 @@ document.addEventListener('change', async e => {
   } catch { sheet('<h2>That is not a Tapeout backup</h2><p>Choose a file named tapeout-backup, ending in .json. Your progress has not changed.</p><button class="btn" data-act="shut">Close</button>'); }
 });
 
+/* ---------- sync between your devices ----------
+   One secret gist in your own GitHub account holds the progress file. Each device has its own token, which can only
+   touch gists, stays on that device and goes to api.github.com only. Records are merged, so no device can undo another's. */
+const SYNC = { KEY: 'tapeout.sync', FILE: 'tapeout-progress.json', API: 'https://api.github.com/gists' };
+const TOKEN_PAGE = 'https://github.com/settings/personal-access-tokens/new?name=Tapeout%20sync&description=Saves%20Tapeout%20progress&expires_in=366&gists=write';
+let link = read(SYNC.KEY, null), last = 0, trouble = '';
+async function api(path, method = 'GET', body) {
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 20000);
+  try {
+    const r = await fetch(SYNC.API + path, { method, signal: stop.signal, cache: 'no-store', headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${link.t}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    if (!r.ok) throw Object.assign(new Error('GitHub said ' + r.status), { status: r.status });
+    return await r.json();
+  } finally { clearTimeout(t); }
+}
+// Two devices set up at the same moment could each make a file. All of them settle on the oldest.
+async function find() {
+  let all = [];
+  for (let page = 1; page <= 10; page++) { const g = await api(`?per_page=100&page=${page}`); all = all.concat(g.filter(x => x.files?.[SYNC.FILE])); if (g.length < 100) break; }
+  return all.sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.id < b.id ? -1 : 1))[0]?.id || null;
+}
+const lessonsOnly = s => ({ ...s, O: {} });   // sound and backup settings stay on each device
+async function exchange(look) {
+  if (look || !link.id) { const id = await find(); if (id !== link.id && (id || !link.id)) { link.id = id; if (id) write(SYNC.KEY, link); } }
+  let cloud = null;
+  if (link.id) try {
+    const f = (await api('/' + link.id)).files?.[SYNC.FILE];
+    let j = null; try { j = JSON.parse(f?.truncated ? await (await fetch(f.raw_url, { cache: 'no-store' })).text() : f?.content || 'null'); } catch { }
+    cloud = clean(j?.data);
+  } catch (e) { if (e.status !== 404) throw e; link.id = null; }     // the file was deleted: make a new one
+  if (cloud) { const m = merge(S, cloud); if (canon(lessonsOnly(m)) !== canon(lessonsOnly(S))) { S = { ...m, O: S.O }; write(LEARN.KEY, S); run ? heads() : draw(); } }
+  if (cloud && canon(lessonsOnly(S)) === canon(cloud)) return;
+  const files = { [SYNC.FILE]: { content: JSON.stringify({ app: 'tapeout', v: 1, data: lessonsOnly(S) }) } };
+  if (link.id) await api('/' + link.id, 'PATCH', { files });
+  else { link.id = (await api('', 'POST', { description: 'Tapeout progress', public: false, files })).id; write(SYNC.KEY, link); }
+}
+async function push(look = false) {
+  if (!link || !LS || !lessons.length) return;
+  if (busy) { dirty = true; return; }
+  busy = true; dirty = false; clearTimeout(timer); const mine = link;
+  try { await exchange(look === true); last = Date.now(); trouble = ''; }
+  catch (e) {
+    trouble = e.status === 401 ? 'Sync has stopped: the GitHub token has expired or was removed. Set it up again under Progress.'
+      : e.status === 403 && !link?.id ? 'GitHub refused. The token needs the Gists permission, set to Read and write.'
+      : 'Not synced yet. Your progress is safe on this device and will sync later.';
+  }
+  busy = false; if (link !== mine) { if (link) push(true); return; }
+  note(trouble); paint();
+  if (trouble) { if (!/token/.test(trouble)) timer = setTimeout(push, 30000); } else if (dirty) timer = setTimeout(push, 500);
+}
+const syncText = () => trouble || (last ? `Synced at ${new Date(last).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}.` : 'Syncing now.');
+const paint = () => { if ($('synced')) $('synced').textContent = syncText(); };
+const syncHtml = () => `<section class="sec"><h2>Sync your devices</h2>${link
+  ? `<p class="mut" id="synced" role="status">${esc(syncText())}</p><div class="acts" style="margin-top:12px"><button class="btn" data-act="syncnow">Sync now</button><button class="btn alt" data-act="code">Copy widget code</button><button class="btn alt" data-act="unsync">Turn off sync</button></div>`
+  : '<p class="mut" style="margin-bottom:12px">Keep the same streak and lessons on your phone and laptop. It uses your own GitHub account and takes about two minutes on each device.</p><div class="acts" style="margin-top:0"><button class="btn" data-act="setup">Set up sync</button></div>'}</section>`;
+Object.assign(LEARN, { sync: {
+  setup() {
+    sheet(`<h2>Set up sync</h2><p>Do this once on each device, with the same GitHub account.</p>
+<p><b>1.</b> Open GitHub. The form is already filled in.</p><a class="btn" style="text-decoration:none" href="${TOKEN_PAGE}" target="_blank" rel="noopener noreferrer">Open GitHub</a>
+<p><b>2.</b> Check that the only permission is <b>Gists: Read and write</b>. Tap <b>Generate token</b> and copy it.</p>
+<p><b>3.</b> Come back here and paste it. Don't send it to anyone.</p>
+<input id="tok" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="GitHub token" placeholder="github_pat_…" style="width:100%;font-size:16px;padding:14px;border-radius:12px;border:1.5px solid var(--line,#888);background:transparent;color:inherit">
+<p id="tokmsg" class="mut" role="status"></p><button class="btn" data-act="join">Turn on sync</button><button class="btn alt" data-act="shut">Not now</button>`);
+  },
+  async join() {
+    const t = $('tok').value.trim(), say = s => { if ($('tokmsg')) $('tokmsg').textContent = s; };
+    if (!/^(github_pat_|ghp_)\w{20,}$/.test(t)) return say('That does not look like a GitHub token. It starts with github_pat_.');
+    say('Connecting…'); link = { t, id: null }; last = 0; trouble = '';
+    await push(true);
+    if (trouble) { const s = trouble; link = null; write(SYNC.KEY, null); clearTimeout(timer); note(''); trouble = ''; return say(/has expired/.test(s) ? 'GitHub did not accept that token. Copy the whole token and try again.' : /Gists/.test(s) ? s : 'GitHub could not be reached. Check your connection and try again.'); }
+    write(SYNC.KEY, link); draw();
+    sheet(`<h2>Sync is on</h2><p>${Object.keys(S.L).length} ${Object.keys(S.L).length === 1 ? 'lesson' : 'lessons'} and a ${streak().n} day streak are on this device now. Do the same steps on your other device.</p><button class="btn" data-act="shut">Done</button>`);
+  },
+  syncnow() { last = 0; trouble = ''; paint(); push(true); },
+  async code() {
+    if (!link.id) return sheet('<h2>Sync first</h2><p>The code appears after the first sync.</p><button class="btn" data-act="shut">Close</button>');
+    let ok = false; try { ok = await Promise.race([navigator.clipboard.writeText(link.id).then(() => true), new Promise(f => setTimeout(f, 800, false))]); } catch { }
+    sheet(`<h2>${ok ? 'Widget code copied' : 'Widget code'}</h2><p>Paste it into the Tapeout widget, so that it shows your real streak. The code can only read your lesson progress.</p><p style="overflow-wrap:anywhere;user-select:all;-webkit-user-select:all"><code>${esc(link.id)}</code></p><button class="btn" data-act="shut">Done</button>`);
+  },
+  unsync() { sheet('<h2>Turn off sync on this device?</h2><p>Your progress stays here, and on your other devices. This removes the token from this device.</p><button class="btn" data-act="unlink">Turn off sync</button><button class="btn alt" data-act="shut">Keep it on</button>'); },
+  unlink() { link = null; write(SYNC.KEY, null); clearTimeout(timer); trouble = ''; note(''); shut(); draw(); }
+} });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) push(); });
+addEventListener('online', () => push());
+setInterval(() => { if (!document.hidden && link && !/token/.test(trouble)) push(); }, 60000);
+
 /* ---------- input ---------- */
 const act = {
   shut, home, check, grade, doubt, ask, mock,
   next() { run.i++; keep(); step(); }, 'next-i': doneInt,
   reveal() { ui.text = $('ans').value.trim(); model(null); }, self() { asking?.abort(); model(null); },
   quit() { asking?.abort(); if (run.mode === 'lesson') { keep(); run = null; home(); } else sheet(`<h2>Leave now?</h2><p>Answers so far are saved, but this session will not count towards today.</p><button class="btn" data-act="shut">Keep going</button><button class="btn alt" data-act="leave">Leave</button>`); },
-  leave() { shut(); run = null; write(LEARN.RUN, null); home(); }, 'close-notes': home, backup, restore() { $('bk').click(); },
+  leave() { shut(); run = null; write(LEARN.RUN, null); home(); }, 'close-notes': home, backup, restore() { $('bk').click(); }, ...LEARN.sync,
   sign() { const a = $('ans'); if (ui.done) return; a.value = a.value.startsWith('-') ? a.value.slice(1) : '-' + a.value; a.focus(); a.dispatchEvent(new Event('input', { bubbles: true })); },
   due() { quiz('due', due().slice(0, 12)); }, weak() { quiz('weak', shuffle(weak()).slice(0, 12)); },
   mute() { S.O = { ...S.O, mute: !S.O.mute, t: Date.now() }; save(); draw(); }

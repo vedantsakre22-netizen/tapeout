@@ -1,4 +1,4 @@
-﻿# Tapeout desktop widget for Windows. Plain WPF, no installs, no network calls.
+﻿# Tapeout desktop widget for Windows. Plain WPF, no installs. With a sync code it reads your lesson days from api.github.com, and nothing else.
 # The streak is saved in %LOCALAPPDATA%\TapeoutWidget\state.json. Right-click the widget for its menu.
 param([switch]$Test)
 $ErrorActionPreference = 'Stop'
@@ -66,20 +66,32 @@ function Get-Run($log, [int]$today) {
   }
   @{ N = $n; Ice = $ice; Frozen = $frozen; Done = $log.ContainsKey($today) }
 }
+function Test-Code($c) { "$c" -cmatch '^[0-9a-f]{20,40}$' }
+# The finished days in the progress file that the app keeps in your gist
+function Read-Cloud([string]$text) {
+  $file = (ConvertFrom-Json $text).files.'tapeout-progress.json'
+  if (-not $file -or $file.truncated) { throw 'No Tapeout progress there' }
+  $data = (ConvertFrom-Json $file.content).data; $log = @{}; $limit = (Get-DayNumber (Get-Date)) + 1
+  if ($data.D) { foreach ($p in $data.D.PSObject.Properties) {
+    if ($p.Name -match '^\d{4}-\d{2}-\d{2}$' -and $p.Value.k) { $d = Get-DayNumber ([datetime]::ParseExact($p.Name, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)); if ($d -le $limit) { $log[$d] = $true } }
+  } }
+  $log
+}
 function Read-State {
-  $s = @{ Log = @{}; Left = $null; Top = $null }
+  $s = @{ Log = @{}; Left = $null; Top = $null; Code = $null }
   if (Test-Path -LiteralPath $StateFile) {
     try {
       $j = Get-Content -LiteralPath $StateFile -Raw | ConvertFrom-Json
       foreach ($d in @($j.log)) { if ($null -ne $d) { $s.Log[[int]$d] = $true } }
       if ($null -ne $j.left -and $null -ne $j.top) { $s.Left = [double]$j.left; $s.Top = [double]$j.top }
-    } catch { Copy-Item -LiteralPath $StateFile -Destination "$StateFile.unreadable" -Force; $s = @{ Log = @{}; Left = $null; Top = $null } }
+      if (Test-Code $j.code) { $s.Code = [string]$j.code }
+    } catch { Copy-Item -LiteralPath $StateFile -Destination "$StateFile.unreadable" -Force; $s = @{ Log = @{}; Left = $null; Top = $null; Code = $null } }
   }
   $s
 }
 function Save-State($s) {
   New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-  $json = ConvertTo-Json @{ log = @($s.Log.Keys | Sort-Object); left = $s.Left; top = $s.Top }
+  $json = ConvertTo-Json @{ log = @($s.Log.Keys | Sort-Object); left = $s.Left; top = $s.Top; code = $s.Code }
   [IO.File]::WriteAllText("$StateFile.new", $json)
   Move-Item -LiteralPath "$StateFile.new" -Destination $StateFile -Force
 }
@@ -102,6 +114,12 @@ if ($Test) {
   Save-State @{ Log = (Log 7); Left = $null; Top = $null }; Check 'one day' ((Read-State).Log.Keys -join ',') '7'
   Save-State @{ Log = @{}; Left = $null; Top = $null }; Check 'no day' (Read-State).Log.Count 0
   [IO.File]::WriteAllText($StateFile, '{broken'); Check 'unreadable file' (Read-State).Log.Count 0
+  Save-State @{ Log = @{}; Left = $null; Top = $null; Code = 'abcdef0123456789abcdef0123456789' }; Check 'sync code kept' (Read-State).Code 'abcdef0123456789abcdef0123456789'
+  Check 'a token is no code' (Test-Code 'github_pat_abcdefabcdefabcdefabcdef') 'False'
+  $inner = '{"app":"tapeout","v":1,"data":{"L":{},"D":{"2026-12-25":{"x":30,"k":1},"2026-12-24":{"x":5},"2199-01-01":{"x":5,"k":1},"junk":{"k":1}}}}'
+  $c = Read-Cloud (ConvertTo-Json @{ files = @{ 'tapeout-progress.json' = @{ content = $inner; truncated = $false } } } -Depth 5)
+  Check 'finished days from the app' ($c.Keys -join ',') 20812
+  $threw = $false; try { [void](Read-Cloud '{"files":{}}') } catch { $threw = $true }; Check 'another gist is refused' $threw 'True'
   exit $bad
 }
 
@@ -179,7 +197,7 @@ function Draw {
   $ui.Open.Content = if ($r.Done) { 'Open' } else { 'Start' }
   $ui.Tick.Background = Brush $(if ($r.Done) { '#D9B67C' } else { '#091F1D' })
   $ui.Check.Visibility = if ($r.Done) { 'Visible' } else { 'Hidden' }
-  $say = if ($r.Done) { 'Today is done. Click to undo' } else { "Mark today's lesson as done" }
+  $say = if ($script:state.Code) { if ($r.Done) { 'Today is done in the app' } else { 'Ticks itself after a lesson in the app. Click to open it' } } elseif ($r.Done) { 'Today is done. Click to undo' } else { "Mark today's lesson as done" }
   $ui.Tick.ToolTip = $say; [Windows.Automation.AutomationProperties]::SetName($ui.Tick, $say)
 
   # The week as a routed metal trace with seven vias, Monday first
@@ -218,6 +236,7 @@ function Draw {
 
 $ui.Open.Add_Click({ Start-Process $App })
 $ui.Tick.Add_Click({
+  if ($script:state.Code) { Start-Process $App; return }
   $d = Get-DayNumber (Get-Date)
   if ($script:state.Log.ContainsKey($d)) { $script:state.Log.Remove($d) } else { $script:state.Log[$d] = $true }
   Save-State $script:state; Draw
@@ -231,8 +250,38 @@ $link = Join-Path $Dir 'Tapeout Widget.lnk'
 $menu = New-Object Windows.Controls.ContextMenu
 $auto = New-Object Windows.Controls.MenuItem; $auto.Header = 'Start with Windows'; $auto.IsCheckable = $true; $auto.IsChecked = Test-Path -LiteralPath $startup
 $auto.Add_Click({ if ($auto.IsChecked) { Copy-Item -LiteralPath $link -Destination $startup -Force } else { Remove-Item -LiteralPath $startup -ErrorAction SilentlyContinue } })
+$paste = New-Object Windows.Controls.MenuItem
+function Set-PasteText { $paste.Header = if ($script:state.Code) { 'Stop syncing with the app' } else { 'Paste widget code' } }
+Set-PasteText
+$paste.Add_Click({
+  if ($script:state.Code) { $script:state.Code = $null; Save-State $script:state; Set-PasteText; Draw; return }
+  $c = ''; try { $c = [Windows.Clipboard]::GetText().Trim() } catch { }
+  if (Test-Code $c) { $script:asked = $true; Start-Sync $c }
+  else { [void][Windows.MessageBox]::Show('In Tapeout, open Progress, turn on sync and choose "Copy widget code". Then choose "Paste widget code" here again.', 'Tapeout') }
+})
 $quit = New-Object Windows.Controls.MenuItem; $quit.Header = 'Close widget'; $quit.Add_Click({ $win.Close() })
-[void]$menu.Items.Add($auto); [void]$menu.Items.Add($quit); $ui.Card.ContextMenu = $menu
+[void]$menu.Items.Add($paste); [void]$menu.Items.Add($auto); [void]$menu.Items.Add($quit); $ui.Card.ContextMenu = $menu
+
+# ---- Sync: reads the gist every 5 minutes, without a password or token. If that fails, the last known days stay.
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+Add-Type -AssemblyName System.Net.Http
+$http = New-Object Net.Http.HttpClient; $http.Timeout = [TimeSpan]::FromSeconds(20)
+[void]$http.DefaultRequestHeaders.TryAddWithoutValidation('User-Agent', 'Tapeout-Widget')
+$script:task = $null; $script:asked = $false; $script:trying = $null; $script:next = [datetime]::MinValue
+function Start-Sync($code) { if (-not $script:task) { $script:trying = $code; $script:next = (Get-Date).AddMinutes(5); $script:task = $http.GetStringAsync("https://api.github.com/gists/$code") } }
+function Complete-Sync {
+  $t = $script:task; $script:task = $null; $first = $script:asked; $script:asked = $false
+  try {
+    if ($t.Status -ne 'RanToCompletion') { throw 'No answer' }
+    $log = Read-Cloud $t.Result
+    if ($first -or $script:state.Code -eq $script:trying) {
+      $new = $first -or ((@($log.Keys | Sort-Object) -join ',') -ne (@($script:state.Log.Keys | Sort-Object) -join ','))
+      if ($new) { $script:state.Log = $log; $script:state.Code = $script:trying; Save-State $script:state; Set-PasteText; Draw }
+    }
+  } catch { if ($first) { [void][Windows.MessageBox]::Show('Could not read your progress with that code. Check the connection, copy the code from Tapeout again and retry.', 'Tapeout') } }
+}
+$poll = New-Object Windows.Threading.DispatcherTimer; $poll.Interval = [TimeSpan]::FromMilliseconds(500)
+$poll.Add_Tick({ if ($script:task) { if ($script:task.IsCompleted) { Complete-Sync } } elseif ($script:state.Code -and (Get-Date) -ge $script:next) { Start-Sync $script:state.Code } }); $poll.Start()
 
 # ---- Place: where you left it, if that is still on a screen, else the top right corner
 $area = [Windows.SystemParameters]::WorkArea
@@ -254,4 +303,4 @@ $timer = New-Object Windows.Threading.DispatcherTimer; $timer.Interval = [TimeSp
 $timer.Add_Tick({ $n = Get-Date; if ($script:drawn -ne "$(Get-DayNumber $n) $($n.Hour -ge 20)") { $script:open = $false; Draw } }); $timer.Start()
 Draw
 [void]$win.ShowDialog()
-$timer.Stop(); $mutex.ReleaseMutex()
+$timer.Stop(); $poll.Stop(); $http.Dispose(); $mutex.ReleaseMutex()

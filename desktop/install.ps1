@@ -11,5 +11,8 @@ $s.Arguments = '-NoProfile -STA -ExecutionPolicy RemoteSigned -WindowStyle Hidde
 $s.WorkingDirectory = $dir; $s.IconLocation = (Join-Path $dir 'tapeout.ico') + ',0'; $s.WindowStyle = 7; $s.Description = 'Tapeout: lesson streak'
 $s.Save()
 Copy-Item -LiteralPath $own -Destination ([Environment]::GetFolderPath('Desktop')) -Force
+# Close a running widget of ours, so that the new version opens
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*-File*TapeoutWidget\TapeoutWidget.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+Start-Sleep -Milliseconds 500
 Start-Process -FilePath $own
 "Installed in $dir"
