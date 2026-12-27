@@ -107,11 +107,12 @@ textarea{min-height:150px;resize:vertical}.inrow button{flex:none;width:52px;hei
 .pop{animation:pop .4s}@keyframes pop{0%{opacity:0;transform:translateY(8px)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media(min-width:900px){#app{padding:0 0 0 210px}nav{inset:0 auto 0 0;width:210px;grid-template-columns:1fr;align-content:start;gap:6px;padding:76px 12px;border:0;border-inline-end:1px solid var(--line)}nav button{display:flex;align-items:center;justify-content:flex-start;gap:12px;font-size:16px;padding:0 14px;min-height:52px;border-radius:10px}nav button[aria-current=page]{background:var(--soft)}nav i{position:static;margin-inline-start:auto}}
-/* full screen: keep clear of the notch and the home bar */
-#app{padding-top:env(safe-area-inset-top);padding-bottom:calc(84px + env(safe-area-inset-bottom))}nav{padding-bottom:env(safe-area-inset-bottom)}
+/* The page itself never scrolls, only #app does, and the bar is a row below it. A bar pinned over a scrolling page can drift on iPhone. */
+html{height:100%;overflow:hidden}body{position:fixed;inset:0;overflow:hidden;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+#app{flex:1;min-height:0;overflow:hidden auto;overscroll-behavior:contain;padding-bottom:24px;outline:0}nav{position:static;flex:none;padding-bottom:env(safe-area-inset-bottom)}
 #run{padding-top:env(safe-area-inset-top)}.foot{padding-bottom:max(18px,env(safe-area-inset-bottom))}#sheet>div{padding-bottom:max(24px,env(safe-area-inset-bottom))}
 button,nav,.top{-webkit-user-select:none;user-select:none}*{-webkit-tap-highlight-color:transparent}
-@media(min-width:900px){#app{padding-bottom:0}nav{padding-top:76px}}
+@media(min-width:900px){#app{padding-bottom:0}nav{position:fixed;padding-top:76px}}
 </style></head><body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <symbol id="i-learn" viewBox="0 0 24 24"><path d="M4 20V9h8V4h8M4 20h0" fill="none" stroke="currentColor" stroke-width="2.6"/><rect x="1.5" y="16.500" width="6" height="6" fill="currentColor"/><rect x="16.500" y="1.500" width="6" height="6" fill="currentColor"/><rect x="9" y="6" width="6" height="6" fill="currentColor"/></symbol>
@@ -127,7 +128,7 @@ button,nav,.top{-webkit-user-select:none;user-select:none}*{-webkit-tap-highligh
 <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 23V2M5 3.500h14l-3.500 5 3.500 5H5" fill="currentColor" stroke="currentColor" stroke-width="2.400"/></symbol>
 <symbol id="i-t" viewBox="0 0 1024 1024"><rect width="1024" height="1024" rx="226" fill="#0f2b29"/><path d="M236 300H788M236 394H424L465 435V788M788 394H600L559 435V788" fill="none" stroke="#d9b67c" stroke-width="54" stroke-linejoin="round"/></symbol>
 </defs></svg>
-<div id="app"><header class="top"><b><svg aria-hidden="true"><use href="#i-t"/></svg>Tapeout</b><span class="stat" style="color:var(--cop)" title="Day streak"><svg><use href="#i-fire"/></svg><span id="h-st">0</span></span><span class="stat" style="color:var(--blue)" title="Total XP"><svg><use href="#i-bolt"/></svg><span id="h-xp">0</span></span></header>
+<div id="app" tabindex="-1"><header class="top"><b><svg aria-hidden="true"><use href="#i-t"/></svg>Tapeout</b><span class="stat" style="color:var(--cop)" title="Day streak"><svg><use href="#i-fire"/></svg><span id="h-st">0</span></span><span class="stat" style="color:var(--blue)" title="Total XP"><svg><use href="#i-bolt"/></svg><span id="h-xp">0</span></span></header>
 <div id="sync" role="status"></div><main id="main"><p class="wrap">Loading your lessons…</p></main></div>
 <nav id="nav" aria-label="Sections"></nav>
 <section id="run" hidden aria-label="Lesson"></section>

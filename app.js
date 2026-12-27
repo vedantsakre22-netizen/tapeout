@@ -427,7 +427,7 @@ document.addEventListener('click', e => {
   if (e.target === $('sheet')) return shut();
   const b = e.target.closest('button'); if (!b || b.disabled) return; const d = b.dataset;
   if (d.act) return act[d.act]?.();
-  if (d.tab) { tab = d.tab; draw(); return scrollTo(0, 0); }
+  if (d.tab) { tab = d.tab; draw(); $('app').scrollTop = 0; return; }
   if (d.lesson) return openLesson(d.lesson, d.lock);
   if (d.again) { write(LEARN.RUN, null); return startLesson(d.again); }
   if (d.notes) return notes(d.notes);
@@ -466,7 +466,7 @@ async function start() {
     [units, lessons] = await Promise.all([get('units.json'), get('lessons.json')]);
   } catch { $('main').innerHTML = '<div class="wrap"><h1>The lessons did not load</h1><p style="margin:12px 0">Check your connection and open Tapeout again.</p></div>'; return; }
   lessons.forEach(l => { LS[l.id] = l; l.s.forEach(s => { if (s.id) { Q[s.id] = s; s.lid = l.id; } }); });
-  draw(); connect();
+  draw(); connect(); $('app').focus({ preventScroll: true });
   const r = read(LEARN.RUN, null); if (window.claude?.hot?.data?.open && r?.q) { run = r; step(); if ($('ans') && window.claude.hot.data.ans) { $('ans').value = window.claude.hot.data.ans; $('go').disabled = false; } }
   window.claude?.hot?.snapshot?.(() => ({ open: !!run, ans: run && !ui.done ? $('ans')?.value || '' : '' }));
 }
